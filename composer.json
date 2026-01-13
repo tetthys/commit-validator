@@ -1,0 +1,24 @@
+{
+  "name": "tetthys/commit-validator",
+  "description": "Framework-agnostic commit-time validator for session-aggregated payloads using DTO + PHP Attributes.",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": "^8.4"
+  },
+  "autoload": {
+    "psr-4": {
+      "CommitValidator\\": "src/"
+    },
+    "files": [
+      "src/functions.php"
+    ]
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "CommitValidator\\Tests\\": "tests/"
+    }
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}
