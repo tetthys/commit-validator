@@ -8,6 +8,7 @@ This library is intentionally minimal: it validates the *final, assembled* data 
 - **Framework**: none (pure PHP)
 - **Primary style**: DTO + Attributes
 - **Secondary style**: DSL (for commit-only overlays)
+- **No global helper is shipped**: avoid name collisions; you can define your own optional helper (`cv()` recommended).
 
 ---
 
@@ -20,6 +21,7 @@ This library is intentionally minimal: it validates the *final, assembled* data 
   - [DTOs and Attributes](#dtos-and-attributes)
   - [Paths and error format](#paths-and-error-format)
 - [Quick Start](#quick-start)
+  - [Recommended: define a local `cv()` helper (optional)](#recommended-define-a-local-cv-helper-optional)
 - [Defining DTOs](#defining-dtos)
   - [Basic fields](#basic-fields)
   - [Nested DTOs](#nested-dtos)
@@ -47,20 +49,20 @@ This library is intentionally minimal: it validates the *final, assembled* data 
 
 ## Why this library exists
 
-Many validators are request-scoped: they validate a single HTTP request.  
+Many validators are request-scoped: they validate a single request.  
 But multi-step forms often work like this:
 
-1. Step 1 validates and stores partial data in session
-2. Step 2 validates and stores more data in session
+1. Step 1 validates and stores partial data (session, cache, temp DB row, etc.)
+2. Step 2 validates and stores more data
 3. Step N stores the last piece
-4. **Commit**: you assemble the final payload from session and only then can you validate the complete object holistically
+4. **Commit**: assemble the final payload and validate it holistically
 
 At commit-time you need constraints like:
 
-- “`product.images` must exist, and have 1..6 items”
-- “`shipping.address` must be present if `shipping.method` is `delivery`”
-- “`items` must have at least one item, and each item must be valid”
-- “Nested DTOs must satisfy their own rules”
+- "`product.images` must exist, and have 1..6 items"
+- "`shipping.address` must be present if `shipping.method` is `delivery`"
+- "`items` must have at least one item, and each item must be valid"
+- "Nested DTOs must satisfy their own rules"
 
 `tetthys/commit-validator` focuses specifically on this commit-time validation problem.
 
@@ -84,7 +86,7 @@ Requirements:
 
 “Commit-time validation” means you validate **the final assembled payload**, not each partial step in isolation.
 
-This library assumes you already have some mechanism to store intermediate step data (session, cache, temp DB rows, etc.) and to assemble it into a final array or DTO at commit.
+This library assumes you already have a mechanism to store intermediate step data and to assemble it into a final array or DTO at commit time.
 
 ### DTOs and Attributes
 
@@ -110,7 +112,7 @@ final readonly class PostDTO
 
 ### Paths and error format
 
-Validation errors are keyed by a **path**:
+Validation errors are keyed by a **dot path**:
 
 * `title`
 * `product.images`
@@ -161,7 +163,7 @@ final readonly class CommitPayload
 }
 ```
 
-### 2) Build your final payload (from session, etc.) and create the DTO
+### 2) Assemble your final payload and create the DTO
 
 ```php
 $finalPayload = [
@@ -186,6 +188,31 @@ if (!$result->isValid()) {
     print_r($result->errors());
     // abort commit
 }
+```
+
+---
+
+## Recommended: define a local `cv()` helper (optional)
+
+This package **does not ship a global helper function** to avoid collisions with user code and other packages.
+
+If you like a short DSL entry point, define your own helper in your application (and autoload it however you prefer):
+
+```php
+<?php
+// e.g. app/helpers.php (or any file you autoload)
+
+function cv(): CommitValidator\Rules\Builder
+{
+    return new CommitValidator\Rules\Builder();
+}
+```
+
+Then you can write:
+
+```php
+$validator = CommitValidator::for(\App\CommitPayload::class)
+    ->with('title', cv()->minLen(10, 'Commit title must be >= 10.')->build());
 ```
 
 ---
@@ -277,7 +304,7 @@ final readonly class CartDTO
 }
 ```
 
-Errors will point to the exact index:
+Errors point to the exact index:
 
 * `items.0.name`
 * `items.3.name`
@@ -322,27 +349,26 @@ if ($result->isValid()) {
 Attributes define your “always-on” rules.
 
 Sometimes you want stricter commit-time constraints without affecting draft saves.
-For that, use the DSL overlay:
+For that, use a DSL overlay:
 
 ```php
 use CommitValidator\CommitValidator;
-use function CommitValidator\v;
 
 $validator = CommitValidator::for(\App\CommitPayload::class)
-    ->with('title', v()->minLen(10, 'Commit title must be >= 10.')->build())
-    ->with('images', v()->count(1, 6, 'Images must be between 1 and 6.')->build());
+    ->with('title', cv()->minLen(10, 'Commit title must be >= 10.')->build())
+    ->with('images', cv()->count(1, 6, 'Images must be between 1 and 6.')->build());
 
 $result = $validator->validate($dto);
 ```
 
 DSL methods:
 
-* `v()->required(message?)`
-* `v()->minLen(min, message?)`
-* `v()->maxLen(max, message?)`
-* `v()->regex(pattern, message?)`
-* `v()->inSet(values, message?)`
-* `v()->count(min?, max?, message?)`
+* `cv()->required(message?)`
+* `cv()->minLen(min, message?)`
+* `cv()->maxLen(max, message?)`
+* `cv()->regex(pattern, message?)`
+* `cv()->inSet(values, message?)`
+* `cv()->count(min?, max?, message?)`
 * `->build()` returns a `RuleSet`
 
 ---
@@ -449,7 +475,7 @@ Use this to attach errors to specific form controls.
 
 ### Example: product.images is required and must have 1..6 items
 
-This is the exact rule you asked for.
+This is the exact rule: **required array**, **1..6 items**, and **each item must be a valid ImageDTO**.
 
 ```php
 <?php
@@ -552,17 +578,16 @@ For draft saves, you may want to accept looser rules and only enforce strict rul
 
 Recommended pattern:
 
-* Draft save: construct a “draft DTO” with fewer Required/Count constraints, or
+* Draft save: use a “draft DTO” with fewer Required/Count constraints, or
 * Commit: overlay stricter constraints via DSL
 
 Overlay example:
 
 ```php
 use CommitValidator\CommitValidator;
-use function CommitValidator\v;
 
 $validator = CommitValidator::for(\App\ProductDTO::class)
-    ->with('images', v()->required('Images are required.')->count(1, 6, 'Images must be 1..6.')->build());
+    ->with('images', cv()->required('Images are required.')->count(1, 6, 'Images must be 1..6.')->build());
 
 $result = $validator->validate($product);
 ```
@@ -572,7 +597,7 @@ $result = $validator->validate($product);
 ## Performance notes
 
 * Reflection is cached per DTO class internally.
-* Validation itself is a simple rule loop over public properties.
+* Validation is a simple rule loop over public properties.
 * Nested/Each recursively validate children and produce precise paths.
 
 ---
@@ -601,14 +626,23 @@ Returns `array<string, list<array{code: ErrorCode, message: string}>>`
 
 ### DSL
 
-Use `v()` (autoloaded function):
+The package does not ship a global helper. Define `cv()` locally (optional):
 
-* `v()->required(message?)`
-* `v()->minLen(min, message?)`
-* `v()->maxLen(max, message?)`
-* `v()->regex(pattern, message?)`
-* `v()->inSet(values, message?)`
-* `v()->count(min?, max?, message?)`
+```php
+function cv(): CommitValidator\Rules\Builder
+{
+    return new CommitValidator\Rules\Builder();
+}
+```
+
+Then use:
+
+* `cv()->required(message?)`
+* `cv()->minLen(min, message?)`
+* `cv()->maxLen(max, message?)`
+* `cv()->regex(pattern, message?)`
+* `cv()->inSet(values, message?)`
+* `cv()->count(min?, max?, message?)`
 * `->build()` → `RuleSet`
 
 ---

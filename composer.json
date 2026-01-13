@@ -9,10 +9,7 @@
   "autoload": {
     "psr-4": {
       "CommitValidator\\": "src/"
-    },
-    "files": [
-      "src/functions.php"
-    ]
+    }
   },
   "autoload-dev": {
     "psr-4": {
